@@ -6,6 +6,7 @@ import LocationMap from './LocationMap';
 import {
   ActivityIndicator,
   Alert,
+  ImageBackground,
   Modal,
   Pressable,
   Platform,
@@ -242,6 +243,10 @@ function CurrentLocationCard({ location, error, loading, onLocate }) {
 }
 
 function AuthScreen({ onSignIn, onRegister }) {
+  const { height } = useWindowDimensions();
+  const backgroundHeight = Platform.OS === 'web' && typeof window !== 'undefined'
+    ? Math.max(height, window.innerHeight)
+    : height;
   const [mode, setMode] = useState('signin');
   const [form, setForm] = useState({ name: '', email: '', phone: '', password: '', role: 'passenger' });
   const [busy, setBusy] = useState(false);
@@ -268,37 +273,51 @@ function AuthScreen({ onSignIn, onRegister }) {
   };
 
   return (
-    <SafeAreaView style={[styles.safe, styles.authSafe]}>
-      <StatusBar style="dark" />
-      <View style={styles.brand}>
-        <View style={styles.logoMark}><View style={styles.logoDot} /></View>
-        <Text style={styles.brandText}>PICK UP X</Text>
+    <ImageBackground source={require('./assets/lusaka-bus.jpg')} resizeMode="cover" imageStyle={styles.authBackgroundImage} style={[styles.authBackground, { minHeight: backgroundHeight }]}>
+      <View style={styles.authScrim}>
+        <SafeAreaView style={[styles.safe, styles.authSafe]}>
+          <StatusBar style="light" />
+          <View style={styles.brand}>
+            <View style={styles.logoMark}><View style={styles.logoDot} /></View>
+            <Text style={[styles.brandText, styles.authBrandText]}>PICK UP X</Text>
+          </View>
+          <View style={styles.authCard}>
+            <Text style={styles.authTitle}>{mode === 'signin' ? 'Welcome back' : 'Create account'}</Text>
+            {mode === 'register' && (
+              <>
+                <TextInput style={styles.input} value={form.name} onChangeText={(name) => setForm({ ...form, name })} placeholder="Full name" placeholderTextColor="#8a9484" />
+                <TextInput style={styles.input} value={form.phone} onChangeText={(phone) => setForm({ ...form, phone })} placeholder="Phone number" keyboardType="phone-pad" placeholderTextColor="#8a9484" />
+                <View style={styles.segment}>
+                  {['passenger', 'driver'].map((role) => (
+                    <Pressable key={role} style={[styles.segmentButton, form.role === role && styles.segmentActive]} onPress={() => setForm({ ...form, role })}>
+                      <Text style={[styles.segmentText, form.role === role && styles.segmentTextActive]}>{role === 'passenger' ? 'Passenger' : 'Driver'}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </>
+            )}
+            <TextInput style={styles.input} value={form.email} onChangeText={(email) => setForm({ ...form, email })} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" placeholderTextColor="#8a9484" />
+            <TextInput style={styles.input} value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Password" secureTextEntry placeholderTextColor="#8a9484" />
+            <Pressable style={styles.primaryButton} onPress={submit} disabled={busy}>
+              {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>{mode === 'signin' ? 'Sign in' : 'Create account'}</Text>}
+            </Pressable>
+            <Pressable style={styles.linkButton} onPress={() => setMode(mode === 'signin' ? 'register' : 'signin')}>
+              <Text style={styles.linkText}>{mode === 'signin' ? 'New to Pick Up X? Create an account' : 'Already have an account? Sign in'}</Text>
+            </Pressable>
+          </View>
+          <Pressable
+            style={styles.photoCreditsButton}
+            accessibilityRole="button"
+            onPress={() => showMessage(
+              'Image credits',
+              'Background photo by Webster Zulu, from Wikimedia Commons. Licensed under CC BY-SA 4.0.\nhttps://commons.wikimedia.org/wiki/File:A_Rosa_public_bus_in_Lusaka_Zambia.jpg\nhttps://creativecommons.org/licenses/by-sa/4.0/'
+            )}
+          >
+            <Text style={styles.photoCreditsText}>Image credits</Text>
+          </Pressable>
+        </SafeAreaView>
       </View>
-      <View style={styles.authCard}>
-        <Text style={styles.authTitle}>{mode === 'signin' ? 'Welcome back' : 'Create account'}</Text>
-        {mode === 'register' && (
-          <>
-            <TextInput style={styles.input} value={form.name} onChangeText={(name) => setForm({ ...form, name })} placeholder="Full name" placeholderTextColor="#8a9484" />
-            <TextInput style={styles.input} value={form.phone} onChangeText={(phone) => setForm({ ...form, phone })} placeholder="Phone number" keyboardType="phone-pad" placeholderTextColor="#8a9484" />
-            <View style={styles.segment}>
-              {['passenger', 'driver'].map((role) => (
-                <Pressable key={role} style={[styles.segmentButton, form.role === role && styles.segmentActive]} onPress={() => setForm({ ...form, role })}>
-                  <Text style={[styles.segmentText, form.role === role && styles.segmentTextActive]}>{role === 'passenger' ? 'Passenger' : 'Driver'}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </>
-        )}
-        <TextInput style={styles.input} value={form.email} onChangeText={(email) => setForm({ ...form, email })} placeholder="Email address" keyboardType="email-address" autoCapitalize="none" placeholderTextColor="#8a9484" />
-        <TextInput style={styles.input} value={form.password} onChangeText={(password) => setForm({ ...form, password })} placeholder="Password" secureTextEntry placeholderTextColor="#8a9484" />
-        <Pressable style={styles.primaryButton} onPress={submit} disabled={busy}>
-          {busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>{mode === 'signin' ? 'Sign in' : 'Create account'}</Text>}
-        </Pressable>
-        <Pressable style={styles.linkButton} onPress={() => setMode(mode === 'signin' ? 'register' : 'signin')}>
-          <Text style={styles.linkText}>{mode === 'signin' ? 'New to Pick Up X? Create an account' : 'Already have an account? Sign in'}</Text>
-        </Pressable>
-      </View>
-    </SafeAreaView>
+    </ImageBackground>
   );
 }
 
@@ -1194,13 +1213,19 @@ function SupportScreen({ token, user }) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#f3f6ef' },
-  authSafe: { justifyContent: 'center', padding: 20, backgroundColor: '#edf3e7' },
+  authBackground: { flex: 1 },
+  authBackgroundImage: { width: '100%', height: '100%' },
+  authScrim: { flex: 1, backgroundColor: 'rgba(8,15,10,0.48)' },
+  authSafe: { justifyContent: 'center', padding: 20, backgroundColor: 'transparent' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f3f6ef' },
   brand: { alignItems: 'center', marginBottom: 24 },
   logoMark: { width: 52, height: 52, borderRadius: 14, backgroundColor: '#1d2d20', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
   logoDot: { width: 22, height: 22, borderRadius: 11, backgroundColor: '#78c948' },
   brandText: { fontSize: 20, fontWeight: '800', color: '#1d2d20' },
-  authCard: { backgroundColor: '#fff', borderRadius: 18, padding: 18 },
+  authBrandText: { color: '#fff', textShadowColor: 'rgba(0,0,0,0.55)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 5 },
+  authCard: { width: '100%', maxWidth: 460, alignSelf: 'center', backgroundColor: 'rgba(255,255,255,0.97)', borderRadius: 18, padding: 18 },
+  photoCreditsButton: { alignSelf: 'center', marginTop: 14, padding: 6 },
+  photoCreditsText: { color: 'rgba(255,255,255,0.9)', fontSize: 10, textDecorationLine: 'underline', textShadowColor: 'rgba(0,0,0,0.7)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 4 },
   authTitle: { fontSize: 24, fontWeight: '800', color: '#1d2d20', marginBottom: 16 },
   input: { borderWidth: 1, borderColor: '#dfe6d9', backgroundColor: '#fafcf8', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 12, marginBottom: 10, color: '#1d2d20' },
   textArea: { minHeight: 110, textAlignVertical: 'top' },
