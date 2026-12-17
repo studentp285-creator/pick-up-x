@@ -5,7 +5,6 @@ import * as SecureStore from 'expo-secure-store';
 import LocationMap from './LocationMap';
 import {
   ActivityIndicator,
-  Alert,
   ImageBackground,
   Modal,
   Pressable,
@@ -37,6 +36,9 @@ const deleteStoredToken = () => Platform.OS === 'web'
   ? Promise.resolve(globalThis.localStorage.removeItem('pux_token'))
   : SecureStore.deleteItemAsync('pux_token');
 
+let notificationHandler;
+const pendingNotifications = [];
+
 export default function App() {
   const { width } = useWindowDimensions();
   const wideLayout = width >= 760;
@@ -45,6 +47,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('Home');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [selectedPickup, setSelectedPickup] = useState(null);
 
   useEffect(() => {
     if (!API_URL || API_URL_INVALID_FOR_PRODUCTION) {
@@ -91,46 +94,54 @@ export default function App() {
     setUser(null);
     setTab('Home');
     setMenuOpen(false);
+    setSelectedPickup(null);
   };
 
-  if (loading) {
-    return <View style={styles.center}><ActivityIndicator size="large" color="#77b82a" /></View>;
-  }
-  if (!API_URL) {
-    return <ConfigError />;
-  }
-  if (!token || !user) {
-    return <AuthScreen onSignIn={signIn} onRegister={register} />;
-  }
-
   return (
-    <SafeAreaView style={styles.safe}>
-      <StatusBar style="dark" />
-      <View style={styles.appLayout}>
-        {wideLayout && <Sidebar role={user.role} page={tab} setPage={setTab} onSignOut={signOut} />}
-        <View style={styles.mainPanel}>
-          <Header user={user} onSignOut={signOut} onMenu={() => setMenuOpen(true)} showMenu={!wideLayout} />
-          {tab === 'Profile'
-            ? <ProfileScreen token={token} user={user} onUpdated={setUser} />
-            : tab === 'Support'
-              ? <SupportScreen token={token} user={user} />
-              : tab === 'Settings'
-                ? <SettingsScreen token={token} user={user} onUpdated={setUser} />
-                : <RoleDashboard role={user.role} token={token} user={user} page={tab} />}
-        </View>
-      </View>
-      {!wideLayout && <Modal visible={menuOpen} transparent animationType="slide" onRequestClose={() => setMenuOpen(false)}>
-        <View style={styles.drawerOverlay}>
-          <Pressable style={styles.drawerScrim} accessibilityLabel="Close navigation" onPress={() => setMenuOpen(false)} />
-          <Sidebar role={user.role} page={tab} setPage={(page) => { setTab(page); setMenuOpen(false); }} onSignOut={signOut} />
-        </View>
-      </Modal>}
-    </SafeAreaView>
+    <View style={styles.appRoot}>
+      {loading
+        ? <View style={styles.center}><ActivityIndicator size="large" color="#77b82a" /></View>
+        : !API_URL || API_URL_INVALID_FOR_PRODUCTION
+          ? <ConfigError />
+          : !token || !user
+            ? <AuthScreen onSignIn={signIn} onRegister={register} />
+            : <SafeAreaView style={styles.safe}>
+              <StatusBar style="dark" />
+              <View style={styles.appLayout}>
+                {wideLayout && <Sidebar role={user.role} page={tab} setPage={setTab} onSignOut={signOut} />}
+                <View style={styles.mainPanel}>
+                  <Header user={user} onSignOut={signOut} onMenu={() => setMenuOpen(true)} showMenu={!wideLayout} />
+                  {tab === 'Profile'
+                    ? <ProfileScreen token={token} user={user} onUpdated={setUser} />
+                    : tab === 'Support'
+                      ? <SupportScreen token={token} user={user} />
+                      : tab === 'Settings'
+                        ? <SettingsScreen token={token} user={user} onUpdated={setUser} />
+                        : <RoleDashboard
+                          role={user.role}
+                          token={token}
+                          user={user}
+                          page={tab}
+                          selectedPickup={selectedPickup}
+                          onSelectPickup={setSelectedPickup}
+                          onRequestPickup={() => setTab('Home')}
+                        />}
+                </View>
+              </View>
+              {!wideLayout && <Modal visible={menuOpen} transparent animationType="slide" onRequestClose={() => setMenuOpen(false)}>
+                <View style={styles.drawerOverlay}>
+                  <Pressable style={styles.drawerScrim} accessibilityLabel="Close navigation" onPress={() => setMenuOpen(false)} />
+                  <Sidebar role={user.role} page={tab} setPage={(page) => { setTab(page); setMenuOpen(false); }} onSignOut={signOut} />
+                </View>
+              </Modal>}
+            </SafeAreaView>}
+      <NotificationHost />
+    </View>
   );
 }
 
 async function apiRequest(path, { method = 'GET', body, token } = {}) {
-  if (!API_URL) throw new Error('Set EXPO_PUBLIC_API_URL to the hosted Pick Up X API before building this app.');
+  if (!API_URL) throw new Error('The app service is not available.');
   let authorization = token;
   if (!authorization) {
     authorization = await getStoredToken();
@@ -146,29 +157,105 @@ async function apiRequest(path, { method = 'GET', body, token } = {}) {
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
   } catch {
-    throw new Error(`Could not connect to ${API_URL}. Check the hosted API URL and network.`);
+    throw new Error('Could not connect to the service.');
   }
   if (!(response.headers.get('content-type') || '').includes('application/json')) {
-    throw new Error('The API returned an unexpected response. Check that EXPO_PUBLIC_API_URL points to the API service.');
+    throw new Error('The service returned an unexpected response.');
   }
-  const data = await response.json();
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error('The service returned an unexpected response.');
+  }
   if (!response.ok) throw new Error(data.error || 'Request failed');
   return data;
 }
 
 function ConfigError() {
   return <SafeAreaView style={[styles.safe, styles.authSafe]}>
-    <Text style={styles.authTitle}>App setup required</Text>
-    <Text style={styles.cardMeta}>Set EXPO_PUBLIC_API_URL to the production API over HTTPS before building this app.</Text>
+    <Text style={styles.authTitle}>We’re getting things ready</Text>
+    <Text style={styles.cardMeta}>This service is temporarily unavailable. Please try again later.</Text>
   </SafeAreaView>;
 }
 
-function showMessage(title, message) {
-  if (Platform.OS === 'web' && typeof globalThis.alert === 'function') {
-    globalThis.alert(message ? `${title}\n\n${message}` : title);
-  } else {
-    Alert.alert(title, message);
+function getUserFriendlyMessage(message, fallback = 'Something went wrong. Please try again.') {
+  if (typeof message !== 'string' || !message.trim()) return fallback;
+  const text = message.trim();
+  const lowerMessage = text.toLowerCase();
+
+  if (/merchant api credentials|provider configuration/.test(lowerMessage)) {
+    return 'Payments are temporarily unavailable. Please try again later.';
   }
+  if (/expo_public_api_url|database_url|jwt_secret|postgres|\bsql\b|https?:\/\/|api url|service is not available/.test(lowerMessage)) {
+    return 'This service is temporarily unavailable. Please try again later.';
+  }
+  if (/could not connect|network error|network request failed|failed to fetch|fetch failed|econn|enotfound|etimedout|socket hang up|timed out/.test(lowerMessage)) {
+    return 'We’re having trouble connecting right now. Check your internet connection and try again.';
+  }
+  if (/internal server error|unexpected response|api endpoint not found|service returned|server error|request failed|typeerror|syntaxerror|referenceerror|unexpected token|json parse|native module|stack trace/.test(lowerMessage)) {
+    return 'Something went wrong on our end. Please try again shortly.';
+  }
+  return text;
+}
+
+function showMessage(title, message) {
+  const normalizedTitle = title || 'Notification';
+  const lowerTitle = normalizedTitle.toLowerCase();
+  const tone = /could not|failed|invalid|error|unavailable|blocked/.test(lowerTitle)
+    ? 'error'
+    : /saved|sent|submitted|published|assigned|created|recorded|updated/.test(lowerTitle)
+      ? 'success'
+      : 'info';
+  const notification = { title: normalizedTitle, message: getUserFriendlyMessage(message, ''), tone };
+  if (notificationHandler) notificationHandler(notification);
+  else pendingNotifications.push(notification);
+}
+
+function NotificationHost() {
+  const [notifications, setNotifications] = useState([]);
+  const notification = notifications[0];
+
+  useEffect(() => {
+    const publish = (nextNotification) => setNotifications((current) => [...current, nextNotification]);
+    notificationHandler = publish;
+    if (pendingNotifications.length) {
+      setNotifications(pendingNotifications.splice(0));
+    }
+    return () => {
+      if (notificationHandler === publish) notificationHandler = undefined;
+    };
+  }, []);
+
+  const dismiss = () => setNotifications((current) => current.slice(1));
+
+  return (
+    <Modal visible={Boolean(notification)} transparent animationType="fade" onRequestClose={dismiss}>
+      {notification && <View style={styles.notificationOverlay}>
+        <View style={styles.notificationCard} accessibilityRole="alert" accessibilityLiveRegion="polite">
+          <View style={styles.notificationHeading}>
+            <View style={[
+              styles.notificationIcon,
+              notification.tone === 'error' && styles.notificationIconError,
+              notification.tone === 'success' && styles.notificationIconSuccess,
+            ]}>
+              <Text style={styles.notificationIconText}>
+                {notification.tone === 'error' ? '!' : notification.tone === 'success' ? '✓' : 'i'}
+              </Text>
+            </View>
+            <Text style={styles.notificationEyebrow}>
+              {notification.tone === 'error' ? 'ACTION NEEDED' : notification.tone === 'success' ? 'ALL SET' : 'PICK UP X'}
+            </Text>
+          </View>
+          <Text style={styles.notificationTitle}>{notification.title}</Text>
+          {!!notification.message && <Text style={styles.notificationMessage}>{notification.message}</Text>}
+          <Pressable style={styles.notificationButton} onPress={dismiss} accessibilityRole="button">
+            <Text style={styles.notificationButtonText}>Got it</Text>
+          </Pressable>
+        </View>
+      </View>}
+    </Modal>
+  );
 }
 
 function useUserLocation() {
@@ -361,11 +448,11 @@ function Sidebar({ role, page, setPage, onSignOut }) {
   );
 }
 
-function RoleDashboard({ role, token, user, page }) {
+function RoleDashboard({ role, token, user, page, selectedPickup, onSelectPickup, onRequestPickup }) {
   if (role === 'passenger') {
-    if (page === 'Home' || page === 'Live routes') return <PassengerDashboard token={token} />;
+    if (page === 'Home' || page === 'Live routes') return <PassengerDashboard token={token} selectedPickup={selectedPickup} onSelectPickup={onSelectPickup} />;
     if (page === 'Track a bus') return <LiveBusesScreen token={token} />;
-    if (page === 'Nearby stops') return <RoutesScreen token={token} />;
+    if (page === 'Nearby stops') return <RoutesScreen token={token} selectedPickup={selectedPickup} onSelectPickup={onSelectPickup} onRequestPickup={onRequestPickup} />;
     if (page === 'My journeys') return <JourneysScreen token={token} />;
     if (page === 'Notifications') return <AnnouncementsScreen />;
     if (page === 'Ratings') return <RatingsScreen token={token} role={role} />;
@@ -389,14 +476,14 @@ function RoleDashboard({ role, token, user, page }) {
   return <View style={styles.content}><Text style={styles.sectionTitle}>{page}</Text><Text style={styles.cardMeta}>This section is not available for your account.</Text></View>;
 }
 
-function PassengerDashboard({ token }) {
+function PassengerDashboard({ token, selectedPickup, onSelectPickup }) {
   const [routes, setRoutes] = useState([]);
   const [buses, setBuses] = useState([]);
   const [waiting, setWaiting] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState('');
   const { location, error: locationError, loading: locating, locate } = useUserLocation();
-  const [selectedStops, setSelectedStops] = useState({});
+  const [selectedStops, setSelectedStops] = useState(() => selectedPickup ? { [selectedPickup.routeId]: selectedPickup.stop } : {});
 
   const refresh = async () => {
     setRefreshing(true);
@@ -411,7 +498,7 @@ function PassengerDashboard({ token }) {
       setWaiting(waitingData);
       setRefreshError('');
     } catch (error) {
-      setRefreshError(error.message || 'Could not refresh data. Please try again.');
+      setRefreshError(getUserFriendlyMessage(error.message, 'Could not refresh data. Please try again.'));
     } finally {
       setRefreshing(false);
     }
@@ -478,7 +565,10 @@ function PassengerDashboard({ token }) {
             <Text style={styles.fieldLabel}>Pickup stop</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.stopChoices}>
               {(route.stops || []).map((item) => (
-                <Pressable key={item} style={[styles.chip, stop === item && styles.chipActive]} onPress={() => setSelectedStops((current) => ({ ...current, [route.id]: item }))}>
+              <Pressable key={item} style={[styles.chip, stop === item && styles.chipActive]} onPress={() => {
+                setSelectedStops((current) => ({ ...current, [route.id]: item }));
+                onSelectPickup?.({ routeId: route.id, routeName: route.name, stop: item });
+              }}>
                   <Text style={[styles.chipText, stop === item && styles.chipTextActive]}>{item}</Text>
                 </Pressable>
               ))}
@@ -508,19 +598,45 @@ function useRemoteList(path, token) {
   return { data, setData, refreshing, refresh };
 }
 
-function RoutesScreen({ token, driver = false }) {
+function RoutesScreen({ token, driver = false, selectedPickup, onSelectPickup, onRequestPickup }) {
   const routes = useRemoteList('/api/routes', token);
   const buses = useRemoteList(driver ? '/api/me/bus' : '/api/buses', token);
   const myBus = driver ? buses.data?.bus : buses.data.find((item) => item.driverId);
   return (
     <ScrollView style={styles.content} refreshControl={<RefreshControl refreshing={routes.refreshing || buses.refreshing} onRefresh={() => { routes.refresh(); buses.refresh(); }} />}>
       <Text style={styles.sectionTitle}>{driver ? 'My route' : 'Nearby stops'}</Text>
+      {!driver && <Text style={styles.cardMeta}>Choose a stop to use as your pickup point.</Text>}
       {driver && myBus && <View style={styles.card}><Text style={styles.cardTitle}>Assigned route</Text><Text style={styles.cardMeta}>{routes.data.find((route) => route.id === myBus.routeId)?.name || myBus.routeId}</Text></View>}
+      {!driver && selectedPickup && (
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Pickup stop selected</Text>
+          <Text style={styles.cardMeta}>{selectedPickup.routeName} · {selectedPickup.stop}</Text>
+          <Pressable style={styles.primarySmall} onPress={onRequestPickup}>
+            <Text style={styles.primarySmallText}>Continue to pickup request</Text>
+          </Pressable>
+        </View>
+      )}
       {routes.data.map((route) => (
         <View style={styles.card} key={route.id}>
           <Text style={styles.cardTitle}>{route.name}</Text>
           <Text style={styles.cardMeta}>{route.from} to {route.to} · {route.distance} · {route.fare}</Text>
-          {(route.stops || []).map((stop, index) => <Text style={styles.routeStop} key={stop}>{index + 1}.  {stop}</Text>)}
+          {(route.stops || []).map((stop, index) => {
+            const selected = !driver && selectedPickup?.routeId === route.id && selectedPickup.stop === stop;
+            if (driver) return <Text style={styles.routeStop} key={stop}>{index + 1}.  {stop}</Text>;
+            return (
+              <Pressable
+                key={stop}
+                style={[styles.routeStopButton, selected && styles.routeStopButtonSelected]}
+                onPress={() => onSelectPickup?.({ routeId: route.id, routeName: route.name, stop })}
+                accessibilityRole="button"
+                accessibilityLabel={`Select ${stop} on ${route.name} as your pickup stop`}
+                accessibilityState={{ selected }}
+              >
+                <Text style={[styles.routeStop, selected && styles.routeStopSelected]}>{index + 1}.  {stop}</Text>
+                <Text style={styles.routeStopAction}>{selected ? 'Selected' : 'Select'}</Text>
+              </Pressable>
+            );
+          })}
         </View>
       ))}
       {!routes.data.length && <Text style={styles.cardMeta}>No configured routes are available.</Text>}
@@ -676,12 +792,12 @@ function DriverDashboard({ token }) {
         }).then((updated) => {
           if (active) setBusData(updated);
         }).catch((error) => {
-          if (active) setLocationSyncError(error.message);
+          if (active) setLocationSyncError(getUserFriendlyMessage(error.message));
         });
       });
     };
     watch().catch((error) => {
-      if (active) setLocationSyncError(error.message);
+      if (active) setLocationSyncError(getUserFriendlyMessage(error.message));
     });
     return () => {
       active = false;
@@ -1212,6 +1328,7 @@ function SupportScreen({ token, user }) {
 }
 
 const styles = StyleSheet.create({
+  appRoot: { flex: 1 },
   safe: { flex: 1, backgroundColor: '#f3f6ef' },
   authBackground: { flex: 1 },
   authBackgroundImage: { width: '100%', height: '100%' },
@@ -1277,6 +1394,18 @@ const styles = StyleSheet.create({
   sidebarSignOutText: { color: '#fff', fontWeight: '800' },
   drawerOverlay: { flex: 1, flexDirection: 'row', backgroundColor: 'rgba(0,0,0,0.42)' },
   drawerScrim: { ...StyleSheet.absoluteFillObject },
+  notificationOverlay: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: 'rgba(12,21,15,0.62)' },
+  notificationCard: { width: '100%', maxWidth: 420, borderRadius: 22, padding: 24, backgroundColor: '#fff', borderWidth: 1, borderColor: '#e8ede4', shadowColor: '#0d190d', shadowOffset: { width: 0, height: 12 }, shadowOpacity: 0.2, shadowRadius: 28, elevation: 12 },
+  notificationHeading: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
+  notificationIcon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: '#edf3e7' },
+  notificationIconError: { backgroundColor: '#fff0ed' },
+  notificationIconSuccess: { backgroundColor: '#e9f6e5' },
+  notificationIconText: { color: '#49623c', fontSize: 20, fontWeight: '900' },
+  notificationEyebrow: { color: '#71806a', fontSize: 10, fontWeight: '900', letterSpacing: 1.4 },
+  notificationTitle: { color: '#1d2d20', fontSize: 21, lineHeight: 27, fontWeight: '800', marginBottom: 8 },
+  notificationMessage: { color: '#5e6b59', fontSize: 14, lineHeight: 21, marginBottom: 22 },
+  notificationButton: { minHeight: 46, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#1d2d20', paddingHorizontal: 18 },
+  notificationButtonText: { color: '#fff', fontSize: 14, fontWeight: '800' },
   fieldLabel: { color: '#5d6957', fontSize: 13, fontWeight: '800', marginBottom: 6, marginTop: 6 },
   stopChoices: { marginBottom: 10 },
   choiceList: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
@@ -1285,6 +1414,10 @@ const styles = StyleSheet.create({
   chipText: { color: '#4e663f', fontSize: 12, fontWeight: '700' },
   chipTextActive: { color: '#fff' },
   routeStop: { color: '#53634c', paddingVertical: 4 },
+  routeStopButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderRadius: 9, paddingHorizontal: 10, marginBottom: 4, backgroundColor: '#f8faf6' },
+  routeStopButtonSelected: { backgroundColor: '#edf3e7' },
+  routeStopSelected: { color: '#1d2d20', fontWeight: '800' },
+  routeStopAction: { color: '#5a704e', fontSize: 11, fontWeight: '800', marginLeft: 8 },
   actionRow: { gap: 8, marginBottom: 10 },
   mapHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 },
   mapHeadingText: { flex: 1 },

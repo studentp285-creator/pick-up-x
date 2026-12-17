@@ -32,6 +32,9 @@ services:
         destination: /index.html
     headers:
       - path: /*
+        name: Alt-Svc
+        value: clear
+      - path: /*
         name: X-Content-Type-Options
         value: nosniff
       - path: /*
